@@ -1,5 +1,7 @@
 build/
-sdkconfig.old
+sdkconfig*
+sdkconfig
 .vscode/
 Makefile
 /managed_components/
+.history/

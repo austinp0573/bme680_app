@@ -12,4 +12,16 @@ menu "Example configuration"
     endchoice
 
     rsource "../managed_components/esp-idf-lib__i2cdev/Kconfig.i2c"
+
+    config EXAMPLE_WIFI_SSID
+        string "WiFi SSID"
+        default "myssid"
+        help
+            SSID (network name) to connect to.
+
+    config EXAMPLE_WIFI_PASSWORD
+        string "WiFi Password"
+        default "mypassword"
+        help
+            WiFi password (WPA or WPA2).
 endmenu
