@@ -68,10 +68,72 @@ void get_sensor_data(sensor_data_t *data)
     }
 }
 
+static const char index_html[] = 
+"<!DOCTYPE html>"
+"<html>"
+"<head>"
+"<meta charset='UTF-8'>"
+"<meta name='viewport' content='width=device-width,initial-scale=1'>"
+"<title>BME680 Sensor Dashboard</title>"
+"<style>"
+"*{margin:0;padding:0;box-sizing:border-box}"
+"body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Oxygen,Ubuntu,Cantarell,sans-serif;background:linear-gradient(135deg,#667eea 0%,#764ba2 100%);min-height:100vh;padding:20px;color:#333}"
+".container{max-width:1200px;margin:0 auto}"
+"h1{text-align:center;color:#fff;margin-bottom:30px;font-size:2.5rem;text-shadow:2px 2px 4px rgba(0,0,0,0.2)}"
+".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:20px;margin-bottom:20px}"
+".card{background:#fff;border-radius:16px;padding:24px;box-shadow:0 10px 30px rgba(0,0,0,0.2);transition:transform 0.3s ease,box-shadow 0.3s ease}"
+".card:hover{transform:translateY(-5px);box-shadow:0 15px 40px rgba(0,0,0,0.3)}"
+".card-title{font-size:0.9rem;text-transform:uppercase;letter-spacing:1px;margin-bottom:12px;opacity:0.7}"
+".card-value{font-size:2.5rem;font-weight:700;margin-bottom:4px}"
+".card-unit{font-size:1rem;opacity:0.6}"
+".temp{color:#ff6b6b}"
+".humidity{color:#4ecdc4}"
+".pressure{color:#a29bfe}"
+".gas{color:#55efc4}"
+".altitude{color:#fd79a8}"
+".footer{text-align:center;color:#fff;margin-top:30px;opacity:0.9;font-size:0.9rem}"
+"@media(max-width:768px){h1{font-size:1.8rem}.card-value{font-size:2rem}}"
+"</style>"
+"</head>"
+"<body>"
+"<div class='container'>"
+"<h1>BME680 Environmental Monitor</h1>"
+"<div class='grid'>"
+"<div class='card'>"
+"<div class='card-title temp'>Temperature</div>"
+"<div class='card-value temp'>--</div>"
+"<div class='card-unit'>°C</div>"
+"</div>"
+"<div class='card'>"
+"<div class='card-title humidity'>Humidity</div>"
+"<div class='card-value humidity'>--</div>"
+"<div class='card-unit'>%</div>"
+"</div>"
+"<div class='card'>"
+"<div class='card-title pressure'>Pressure</div>"
+"<div class='card-value pressure'>--</div>"
+"<div class='card-unit'>hPa</div>"
+"</div>"
+"<div class='card'>"
+"<div class='card-title gas'>Gas Resistance</div>"
+"<div class='card-value gas'>--</div>"
+"<div class='card-unit'>Ohm</div>"
+"</div>"
+"<div class='card'>"
+"<div class='card-title altitude'>Altitude</div>"
+"<div class='card-value altitude'>--</div>"
+"<div class='card-unit'>m</div>"
+"</div>"
+"</div>"
+"<div class='footer'>ESP32-S3 BME680 Sensor Dashboard</div>"
+"</div>"
+"</body>"
+"</html>";
+
 static esp_err_t root_get_handler(httpd_req_t *req)
 {
-    const char* resp = "Hello from ESP32-S3!";
-    httpd_resp_send(req, resp, HTTPD_RESP_USE_STRLEN);
+    httpd_resp_set_type(req, "text/html");
+    httpd_resp_send(req, index_html, HTTPD_RESP_USE_STRLEN);
     return ESP_OK;
 }
 
