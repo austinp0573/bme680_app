@@ -75,10 +75,37 @@ static esp_err_t root_get_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+static esp_err_t sensor_api_handler(httpd_req_t *req)
+{
+    sensor_data_t data;
+    get_sensor_data(&data);
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+
+    char json_buffer[256];
+    snprintf(json_buffer, sizeof(json_buffer),
+             "{\"temperature\":%.2f,\"humidity\":%.2f,\"pressure\":%.2f,"
+             "\"gas_resistance\":%.2f,\"altitude\":%.2f,\"valid\":%s}",
+             data.temperature, data.humidity, data.pressure,
+             data.gas_resistance, data.altitude,
+             data.valid ? "true" : "false");
+
+    httpd_resp_send(req, json_buffer, HTTPD_RESP_USE_STRLEN);
+    return ESP_OK;
+}
+
 static const httpd_uri_t root_uri = {
     .uri       = "/",
     .method    = HTTP_GET,
     .handler   = root_get_handler,
+    .user_ctx  = NULL
+};
+
+static const httpd_uri_t sensor_api_uri = {
+    .uri       = "/api/sensor",
+    .method    = HTTP_GET,
+    .handler   = sensor_api_handler,
     .user_ctx  = NULL
 };
 
@@ -92,6 +119,7 @@ static httpd_handle_t start_webserver(void)
     if (httpd_start(&server, &config) == ESP_OK) {
         ESP_LOGI(TAG, "Registering URI handlers");
         httpd_register_uri_handler(server, &root_uri);
+        httpd_register_uri_handler(server, &sensor_api_uri);
         return server;
     }
 
