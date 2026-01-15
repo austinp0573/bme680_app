@@ -5,12 +5,14 @@ ESP-IDF project for ESP32-S3 with BME680 environmental sensor, featuring a real-
 ## Features
 
 - Real-time BME680 sensor data collection
-- WiFi connectivity (Station mode)
-- RESTful JSON API endpoint (`/api/sensor`)
-- Modern responsive web dashboard
-- Auto-refreshing sensor values (2-second intervals)
+- WiFi connectivity with web-based configuration
+- RESTful JSON API endpoints
+- Modern responsive web dashboard with auto-refresh
+- Dual unit displays (Celsius/Fahrenheit, meters/feet)
+- Adjustable sea level pressure for accurate altitude calculations
+- Persistent storage of WiFi credentials and settings in NVS
+- Automatic recovery from invalid WiFi credentials
 - Thread-safe data handling with FreeRTOS mutexes
-- Altitude calculation based on barometric pressure
 
 ## Hardware
 
@@ -109,23 +111,37 @@ http://192.168.1.100
 ```
 
 You'll see a real-time dashboard displaying:
-- Temperature (°C)
+- Temperature (°C and °F)
 - Humidity (%)
 - Pressure (hPa)
 - Gas Resistance (Ohm)
-- Calculated Altitude (m)
+- Calculated Altitude (m and ft)
 
 The dashboard automatically refreshes every 2 seconds.
 
-### API Endpoint
+### Adjusting Sea Level Pressure
 
-Access raw JSON data via the REST API:
+The dashboard includes a control to adjust the sea level pressure for your location. This improves altitude calculation accuracy. Enter your local sea level pressure in hPa and click Update. The value is saved to non-volatile storage and persists across reboots.
+
+Default value: 1022.0 hPa
+
+### Changing WiFi Settings
+
+Click the WiFi Settings link on the dashboard to access the configuration page where you can:
+- Update WiFi SSID and password
+- Clear saved credentials to revert to menuconfig defaults
+
+The device will automatically restart after saving new WiFi credentials. If connection fails with saved credentials, the device will automatically clear them and restart using the menuconfig defaults.
+
+### API Endpoints
+
+**Get Sensor Data**
 
 ```bash
 curl http://192.168.1.100/api/sensor
 ```
 
-Response format:
+Response:
 ```json
 {
   "temperature": 23.45,
@@ -137,18 +153,79 @@ Response format:
 }
 ```
 
-## I2C troubleshooting
+**Get Sea Level Pressure**
+
+```bash
+curl http://192.168.1.100/api/pressure
+```
+
+Response:
+```json
+{
+  "sea_level_pressure": 1022.00
+}
+```
+
+**Update Sea Level Pressure**
+
+```bash
+curl -X POST http://192.168.1.100/api/pressure -d "pressure=1013.25"
+```
+
+Response:
+```json
+{
+  "success": true
+}
+```
+
+## Implementation Notes
+
+This project demonstrates several ESP-IDF concepts I learned while building it:
+
+**FreeRTOS Task Management**
+- Separate task for BME680 sensor reading
+- Mutex protection for shared sensor data between tasks
+- Event groups for WiFi connection synchronization
+
+**WiFi Management**
+- Station mode configuration with automatic reconnection
+- Event handler implementation for connection state tracking
+- NVS storage for persistent WiFi credentials
+- Automatic credential validation and recovery
+
+**HTTP Server**
+- Static content serving (HTML/CSS/JavaScript embedded in firmware)
+- RESTful API endpoint implementation
+- POST request handling with URL decoding
+- CORS headers for API access
+
+**Non-Volatile Storage (NVS)**
+- Storing WiFi credentials across reboots
+- Saving user-configurable settings (sea level pressure)
+- Error handling and data validation
+
+**Web Interface**
+- Single-page application with vanilla JavaScript
+- Auto-refresh mechanism using fetch API
+- Responsive CSS grid layout
+- Form submission without page reload
+
+## I2C Troubleshooting
 
 1. `cd` into `/esp-idf-v5.5.2/examples/peripherals/i2c/i2c_tools/`
 2. `idf.py build`
 3. `idf.py -p <PORT> flash monitor`
-4. Use the provided tools to determine address or carry out other **I2C** functions.
-
+4. Use the provided tools to determine address or carry out other I2C functions.
 
 ## References
 
 - [BME680 Datasheet](https://www.bosch-sensortec.com/products/environmental-sensors/gas-sensors/bme680/)
+- [ESP-IDF Programming Guide](https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32s3/index.html)
 - [ESP-IDF I2C Master Documentation](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/peripherals/i2c.html)
+- [ESP-IDF HTTP Server Documentation](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/protocols/esp_http_server.html)
+- [ESP-IDF WiFi Driver Documentation](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/network/esp_wifi.html)
+- [ESP-IDF NVS Documentation](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/storage/nvs_flash.html)
 
 ---
 
