@@ -9,6 +9,7 @@
 #include <esp_wifi.h>
 #include <esp_event.h>
 #include <esp_log.h>
+#include <esp_http_server.h>
 #include <nvs_flash.h>
 #include <bme680.h>
 
@@ -65,6 +66,37 @@ void get_sensor_data(sensor_data_t *data)
         memcpy(data, &sensor_data, sizeof(sensor_data_t));
         xSemaphoreGive(sensor_mutex);
     }
+}
+
+static esp_err_t root_get_handler(httpd_req_t *req)
+{
+    const char* resp = "Hello from ESP32-S3!";
+    httpd_resp_send(req, resp, HTTPD_RESP_USE_STRLEN);
+    return ESP_OK;
+}
+
+static const httpd_uri_t root_uri = {
+    .uri       = "/",
+    .method    = HTTP_GET,
+    .handler   = root_get_handler,
+    .user_ctx  = NULL
+};
+
+static httpd_handle_t start_webserver(void)
+{
+    httpd_handle_t server = NULL;
+    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+
+    ESP_LOGI(TAG, "Starting HTTP server on port %d", config.server_port);
+    
+    if (httpd_start(&server, &config) == ESP_OK) {
+        ESP_LOGI(TAG, "Registering URI handlers");
+        httpd_register_uri_handler(server, &root_uri);
+        return server;
+    }
+
+    ESP_LOGE(TAG, "Failed to start HTTP server");
+    return NULL;
 }
 
 static void wifi_event_handler(void* arg, esp_event_base_t event_base,
@@ -188,6 +220,8 @@ void app_main()
     ESP_ERROR_CHECK(ret);
 
     wifi_init_sta();
+
+    start_webserver();
 
     ESP_ERROR_CHECK(i2cdev_init());
     
