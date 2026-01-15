@@ -1,7 +1,16 @@
 # BME680 Environmental Monitor
 
-Project using Espressif Systems' ESP-IDF SDK to create a simple app using an  ESP32-S3-DevKitC-1-N16R8 and a Bosch BME680 to display module output data via a simple web interface.
+ESP-IDF project for ESP32-S3 with BME680 environmental sensor, featuring a real-time web dashboard for monitoring temperature, humidity, pressure, gas resistance, and calculated altitude.
 
+## Features
+
+- Real-time BME680 sensor data collection
+- WiFi connectivity (Station mode)
+- RESTful JSON API endpoint (`/api/sensor`)
+- Modern responsive web dashboard
+- Auto-refreshing sensor values (2-second intervals)
+- Thread-safe data handling with FreeRTOS mutexes
+- Altitude calculation based on barometric pressure
 
 ## Hardware
 
@@ -43,49 +52,40 @@ Install ESP-IDF, `cd` into `esp-idf-v5.5.2` and run:
 ```
 ## Project Setup
 
-Run the following to grap the basics for a reading bme680 data and printing it to the console:
-```bash
-idf.py create-project-from-example "esp-idf-lib/bme680=1.0.7:default"
-```
+Clone this repository and navigate to the project directory.
 
-Rename the `default` directory if you want.
-
-`cd` into your project directory.
+## Configuration
 
 Depending upon your directory structure, you'll need to alter the line: `rsource "../managed_components/esp-idf-lib__i2cdev/Kconfig.i2c"` in ./main/Kconfig.projbuild so that you can execut `idf.py menuconfig`
 
-Run the following to set up the project for your chosen I2C pins and the address of your bme680 (look below for instructions on how to find a device I2C Address):
+Configure the project settings:
 
 ```bash
 idf.py menuconfig
 ```
 
-- `Example Configuration` -> `Select I2C address` and choose based on if your module is at `0x76` or `0x77`
-- Then set your `SCL GPIO Number` & `SDA GPIO Number` based on the your connections.
+Navigate to `Example Configuration` and configure:
 
-Make the necessary changes to `main.c`. So far I've added:
-- hPa output
-- a statically set value for the current pressure in my location at sea level
-- a formula to use the enabled hPa output value to calculate the the altitude at my location (I manually checked and this value is VERY ACCURATE)
-- a print to display that data in the console
+**I2C Settings:**
+- `Select I2C address`: Choose `0x76` or `0x77` based on your BME680 module
+- `SCL GPIO Number`: Set to your SCL pin (default: 40)
+- `SDA GPIO Number`: Set to your SDA pin (default: 39)
 
-Sample of current output:
-```bash
-BME680 Sensor: 25.84 °C, 21.58 %, 987.93 hPa, 42728.00 Ohm
-Altitude: 285.09 m
-BME680 Sensor: 25.84 °C, 21.74 %, 987.93 hPa, 42903.00 Ohm
-Altitude: 285.09 m
-BME680 Sensor: 25.84 °C, 21.85 %, 987.91 hPa, 42816.00 Ohm
-Altitude: 285.26 m
-```
+**WiFi Settings:**
+- `WiFi SSID`: Enter your WiFi network name
+- `WiFi Password`: Enter your WiFi password
 
-Terminal commands to build, flash, & monitor the output:
+Save and exit menuconfig.
+
+### Build and Flash
+
+Set the target, build, and flash:
 
 ```bash
-# Set Target
-idf.py set-target <your_target>
+# Set target (ESP32-S3)
+idf.py set-target esp32s3
 
-# Build
+# Build the project
 idf.py build
 
 # Flash and monitor
@@ -93,6 +93,49 @@ idf.py -p /dev/ttyUSB0 flash monitor
 ```
 
 Replace `/dev/ttyUSB0` with your actual serial port.
+
+### Accessing the Web Dashboard
+
+After flashing, the device will connect to WiFi and display its IP address in the serial monitor:
+
+```
+I (xxxxx) bme680_app: Got IP: 192.168.1.100
+```
+
+Open a web browser and navigate to the displayed IP address:
+
+```
+http://192.168.1.100
+```
+
+You'll see a real-time dashboard displaying:
+- Temperature (°C)
+- Humidity (%)
+- Pressure (hPa)
+- Gas Resistance (Ohm)
+- Calculated Altitude (m)
+
+The dashboard automatically refreshes every 2 seconds.
+
+### API Endpoint
+
+Access raw JSON data via the REST API:
+
+```bash
+curl http://192.168.1.100/api/sensor
+```
+
+Response format:
+```json
+{
+  "temperature": 23.45,
+  "humidity": 45.67,
+  "pressure": 1013.25,
+  "gas_resistance": 12345.00,
+  "altitude": 100.50,
+  "valid": true
+}
+```
 
 ## I2C troubleshooting
 
