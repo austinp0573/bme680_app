@@ -14,7 +14,7 @@
 #include <nvs.h>
 #include <bme680.h>
 
-#define SEA_LEVEL_PRESSURE 1022.0
+#define DEFAULT_SEA_LEVEL_PRESSURE 1022.0
 #define PORT 0
 
 #if defined(CONFIG_EXAMPLE_I2C_ADDRESS_0)
@@ -52,6 +52,7 @@ static SemaphoreHandle_t sensor_mutex = NULL;
 static EventGroupHandle_t wifi_event_group;
 static int wifi_retry_num = 0;
 static bool using_nvs_creds = false;
+static float sea_level_pressure = DEFAULT_SEA_LEVEL_PRESSURE;
 
 void set_sensor_data(bme680_values_float_t *values)
 {
@@ -60,7 +61,7 @@ void set_sensor_data(bme680_values_float_t *values)
         sensor_data.humidity = values->humidity;
         sensor_data.pressure = values->pressure;
         sensor_data.gas_resistance = values->gas_resistance;
-        sensor_data.altitude = 44330.0 * (1.0 - pow(values->pressure / SEA_LEVEL_PRESSURE, 1.0 / 5.255));
+        sensor_data.altitude = 44330.0 * (1.0 - pow(values->pressure / sea_level_pressure, 1.0 / 5.255));
         sensor_data.valid = true;
         xSemaphoreGive(sensor_mutex);
     }
@@ -137,6 +138,38 @@ static void url_decode(char *dst, const char *src)
     *d = '\0';
 }
 
+static esp_err_t nvs_read_sea_level_pressure(float *pressure)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) return err;
+
+    uint32_t pressure_int;
+    err = nvs_get_u32(handle, "sea_level_p", &pressure_int);
+    if (err == ESP_OK) {
+        *pressure = *((float*)&pressure_int);
+    }
+    
+    nvs_close(handle);
+    return err;
+}
+
+static esp_err_t nvs_write_sea_level_pressure(float pressure)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) return err;
+
+    uint32_t pressure_int = *((uint32_t*)&pressure);
+    err = nvs_set_u32(handle, "sea_level_p", pressure_int);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    
+    nvs_close(handle);
+    return err;
+}
+
 static const char index_html[] = 
 "<!DOCTYPE html>"
 "<html>"
@@ -154,7 +187,9 @@ static const char index_html[] =
 ".card:hover{transform:translateY(-5px);box-shadow:0 15px 40px rgba(0,0,0,0.3)}"
 ".card-title{font-size:0.9rem;text-transform:uppercase;letter-spacing:1px;margin-bottom:12px;opacity:0.7}"
 ".card-value{font-size:2.5rem;font-weight:700;margin-bottom:4px;transition:opacity 0.3s}"
+".card-value-secondary{font-size:1.5rem;font-weight:600;opacity:0.7;margin-top:8px}"
 ".card-unit{font-size:1rem;opacity:0.6}"
+".card-unit-secondary{font-size:0.85rem;opacity:0.5;margin-top:4px}"
 ".temp{color:#ff6b6b}"
 ".humidity{color:#4ecdc4}"
 ".pressure{color:#a29bfe}"
@@ -166,6 +201,12 @@ static const char index_html[] =
 ".config-link{text-align:center;margin-top:15px}"
 ".config-link a{color:#fff;text-decoration:none;opacity:0.8;font-size:0.85rem;transition:opacity 0.3s}"
 ".config-link a:hover{opacity:1}"
+".pressure-control{max-width:400px;margin:20px auto;background:rgba(255,255,255,0.15);padding:16px;border-radius:12px;backdrop-filter:blur(10px)}"
+".pressure-control h3{color:#fff;font-size:0.9rem;margin-bottom:12px;text-align:center}"
+".pressure-form{display:flex;gap:8px;align-items:center}"
+".pressure-form input{flex:1;padding:8px 12px;border:2px solid rgba(255,255,255,0.3);border-radius:8px;background:rgba(255,255,255,0.9);font-size:14px}"
+".pressure-form button{padding:8px 16px;background:#fff;color:#667eea;border:none;border-radius:8px;font-weight:600;cursor:pointer;transition:all 0.3s}"
+".pressure-form button:hover{background:#f0f0f0;transform:scale(1.05)}"
 "@media(max-width:768px){h1{font-size:1.8rem}.card-value{font-size:2rem}}"
 "</style>"
 "</head>"
@@ -177,6 +218,8 @@ static const char index_html[] =
 "<div class='card-title temp'>Temperature</div>"
 "<div class='card-value temp' id='temp'>--</div>"
 "<div class='card-unit'>°C</div>"
+"<div class='card-value-secondary temp' id='temp_f'>--</div>"
+"<div class='card-unit-secondary'>°F</div>"
 "</div>"
 "<div class='card'>"
 "<div class='card-title humidity'>Humidity</div>"
@@ -197,6 +240,15 @@ static const char index_html[] =
 "<div class='card-title altitude'>Altitude</div>"
 "<div class='card-value altitude' id='altitude'>--</div>"
 "<div class='card-unit'>m</div>"
+"<div class='card-value-secondary altitude' id='altitude_ft'>--</div>"
+"<div class='card-unit-secondary'>ft</div>"
+"</div>"
+"</div>"
+"<div class='pressure-control'>"
+"<h3>Sea Level Pressure (hPa)</h3>"
+"<div class='pressure-form'>"
+"<input type='number' id='pressure_input' step='0.01' min='900' max='1100' placeholder='1013.25'>"
+"<button onclick='updatePressure()'>Update</button>"
 "</div>"
 "</div>"
 "<div class='status' id='status'>Connecting...</div>"
@@ -209,10 +261,12 @@ static const char index_html[] =
 ".then(r=>r.json())"
 ".then(d=>{"
 "document.getElementById('temp').textContent=d.temperature.toFixed(2);"
+"document.getElementById('temp_f').textContent=(d.temperature*9/5+32).toFixed(2);"
 "document.getElementById('humidity').textContent=d.humidity.toFixed(2);"
 "document.getElementById('pressure').textContent=d.pressure.toFixed(2);"
 "document.getElementById('gas').textContent=d.gas_resistance.toFixed(0);"
 "document.getElementById('altitude').textContent=d.altitude.toFixed(2);"
+"document.getElementById('altitude_ft').textContent=(d.altitude*3.28084).toFixed(2);"
 "const now=new Date();"
 "document.getElementById('status').textContent='Last update: '+now.toLocaleTimeString();"
 "document.getElementById('status').className='status';"
@@ -222,7 +276,32 @@ static const char index_html[] =
 "document.getElementById('status').className='status error';"
 "});"
 "}"
+"function loadPressure(){"
+"fetch('/api/pressure')"
+".then(r=>r.json())"
+".then(d=>{"
+"document.getElementById('pressure_input').value=d.sea_level_pressure.toFixed(2);"
+"})"
+".catch(e=>console.error('Failed to load pressure',e));"
+"}"
+"function updatePressure(){"
+"const pressure=document.getElementById('pressure_input').value;"
+"fetch('/api/pressure',{method:'POST',body:'pressure='+pressure})"
+".then(r=>r.json())"
+".then(d=>{"
+"if(d.success){"
+"document.getElementById('status').textContent='Sea level pressure updated!';"
+"document.getElementById('status').className='status';"
+"setTimeout(()=>updateSensorData(),500);"
+"}"
+"})"
+".catch(e=>{"
+"document.getElementById('status').textContent='Failed to update pressure';"
+"document.getElementById('status').className='status error';"
+"});"
+"}"
 "updateSensorData();"
+"loadPressure();"
 "setInterval(updateSensorData,2000);"
 "</script>"
 "</body>"
@@ -253,6 +332,49 @@ static esp_err_t sensor_api_handler(httpd_req_t *req)
 
     httpd_resp_send(req, json_buffer, HTTPD_RESP_USE_STRLEN);
     return ESP_OK;
+}
+
+static esp_err_t pressure_get_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+
+    char json_buffer[64];
+    snprintf(json_buffer, sizeof(json_buffer), "{\"sea_level_pressure\":%.2f}", sea_level_pressure);
+
+    httpd_resp_send(req, json_buffer, HTTPD_RESP_USE_STRLEN);
+    return ESP_OK;
+}
+
+static esp_err_t pressure_post_handler(httpd_req_t *req)
+{
+    char buf[64];
+    int ret = httpd_req_recv(req, buf, MIN(req->content_len, sizeof(buf) - 1));
+    if (ret <= 0) {
+        if (ret == HTTPD_SOCK_ERR_TIMEOUT) {
+            httpd_resp_send_408(req);
+        }
+        return ESP_FAIL;
+    }
+    buf[ret] = '\0';
+
+    char *pressure_start = strstr(buf, "pressure=");
+    if (pressure_start) {
+        pressure_start += 9;
+        float new_pressure = atof(pressure_start);
+        
+        if (new_pressure > 0 && new_pressure < 1200) {
+            sea_level_pressure = new_pressure;
+            if (nvs_write_sea_level_pressure(new_pressure) == ESP_OK) {
+                ESP_LOGI(TAG, "Sea level pressure updated to %.2f hPa", new_pressure);
+                httpd_resp_send(req, "{\"success\":true}", HTTPD_RESP_USE_STRLEN);
+                return ESP_OK;
+            }
+        }
+    }
+
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid pressure value");
+    return ESP_FAIL;
 }
 
 static const char config_html[] =
@@ -422,6 +544,20 @@ static const httpd_uri_t clear_config_uri = {
     .user_ctx  = NULL
 };
 
+static const httpd_uri_t pressure_get_uri = {
+    .uri       = "/api/pressure",
+    .method    = HTTP_GET,
+    .handler   = pressure_get_handler,
+    .user_ctx  = NULL
+};
+
+static const httpd_uri_t pressure_post_uri = {
+    .uri       = "/api/pressure",
+    .method    = HTTP_POST,
+    .handler   = pressure_post_handler,
+    .user_ctx  = NULL
+};
+
 static httpd_handle_t start_webserver(void)
 {
     httpd_handle_t server = NULL;
@@ -433,6 +569,8 @@ static httpd_handle_t start_webserver(void)
         ESP_LOGI(TAG, "Registering URI handlers");
         httpd_register_uri_handler(server, &root_uri);
         httpd_register_uri_handler(server, &sensor_api_uri);
+        httpd_register_uri_handler(server, &pressure_get_uri);
+        httpd_register_uri_handler(server, &pressure_post_uri);
         httpd_register_uri_handler(server, &config_get_uri);
         httpd_register_uri_handler(server, &config_post_uri);
         httpd_register_uri_handler(server, &clear_config_uri);
@@ -586,6 +724,14 @@ void app_main()
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+
+    float loaded_pressure;
+    if (nvs_read_sea_level_pressure(&loaded_pressure) == ESP_OK) {
+        sea_level_pressure = loaded_pressure;
+        ESP_LOGI(TAG, "Loaded sea level pressure from NVS: %.2f hPa", sea_level_pressure);
+    } else {
+        ESP_LOGI(TAG, "Using default sea level pressure: %.2f hPa", sea_level_pressure);
+    }
 
     wifi_init_sta();
 
