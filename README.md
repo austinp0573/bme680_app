@@ -119,6 +119,16 @@ You'll see a real-time dashboard displaying:
 
 The dashboard automatically refreshes every 2 seconds.
 
+## Browser UI
+
+![Picture of what the UI looks like in a browser](./monitor-ui.jpg)
+
+## Mobile UI
+
+![Picture of what the UI looks like in a mobile browser](./mobile-ui.jpg)
+
+- (bottom of the Mobile UI contains the same thing as seen in the Browser UI, what's shown is what fit in the viewport after navigating to the page without scrolling down at all)
+
 ### Adjusting Sea Level Pressure
 
 The dashboard includes a control to adjust the sea level pressure for your location. This improves altitude calculation accuracy. Enter your local sea level pressure in hPa and click Update. The value is saved to non-volatile storage and persists across reboots.
