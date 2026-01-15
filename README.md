@@ -16,6 +16,8 @@ ESP-IDF project for ESP32-S3 with BME680 environmental sensor, featuring a real-
 
 ## Hardware
 
+![Project_Hardware](./hardware.jpg)
+
 ESP32-S3 development board
 
 BME680 environmental sensor (I2C)

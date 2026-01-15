@@ -684,9 +684,26 @@ void bme680_task(void *pvParameters)
 {
     bme680_t sensor;
     memset(&sensor, 0, sizeof(bme680_t));
+    bool sensor_initialized = false;
 
-    ESP_ERROR_CHECK(bme680_init_desc(&sensor, ADDR, PORT, CONFIG_EXAMPLE_I2C_MASTER_SDA, CONFIG_EXAMPLE_I2C_MASTER_SCL));
-    ESP_ERROR_CHECK(bme680_init_sensor(&sensor));
+    while (!sensor_initialized) {
+        esp_err_t err = bme680_init_desc(&sensor, ADDR, PORT, CONFIG_EXAMPLE_I2C_MASTER_SDA, CONFIG_EXAMPLE_I2C_MASTER_SCL);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "BME680 descriptor init failed: %s. Retrying in 5 seconds...", esp_err_to_name(err));
+            vTaskDelay(pdMS_TO_TICKS(5000));
+            continue;
+        }
+
+        err = bme680_init_sensor(&sensor);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "BME680 sensor init failed: %s. Retrying in 5 seconds...", esp_err_to_name(err));
+            vTaskDelay(pdMS_TO_TICKS(5000));
+            continue;
+        }
+
+        sensor_initialized = true;
+        ESP_LOGI(TAG, "BME680 sensor initialized successfully");
+    }
 
     bme680_set_oversampling_rates(&sensor, BME680_OSR_4X, BME680_OSR_4X, BME680_OSR_2X);
     bme680_set_filter_size(&sensor, BME680_IIR_SIZE_7);
