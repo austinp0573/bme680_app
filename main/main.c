@@ -11,6 +11,7 @@
 #include <esp_log.h>
 #include <esp_http_server.h>
 #include <nvs_flash.h>
+#include <nvs.h>
 #include <bme680.h>
 
 #define SEA_LEVEL_PRESSURE 1022.0
@@ -30,6 +31,10 @@
 #define WIFI_CONNECTED_BIT BIT0
 #define WIFI_FAIL_BIT BIT1
 #define WIFI_MAX_RETRY 5
+#define NVS_NAMESPACE "wifi_config"
+#define MAX_SSID_LEN 32
+#define MAX_PASSWORD_LEN 64
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
 
 static const char *TAG = "bme680_app";
 
@@ -46,6 +51,7 @@ static sensor_data_t sensor_data = {0};
 static SemaphoreHandle_t sensor_mutex = NULL;
 static EventGroupHandle_t wifi_event_group;
 static int wifi_retry_num = 0;
+static bool using_nvs_creds = false;
 
 void set_sensor_data(bme680_values_float_t *values)
 {
@@ -66,6 +72,69 @@ void get_sensor_data(sensor_data_t *data)
         memcpy(data, &sensor_data, sizeof(sensor_data_t));
         xSemaphoreGive(sensor_mutex);
     }
+}
+
+static esp_err_t nvs_read_wifi_config(char *ssid, char *password)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) return err;
+
+    size_t ssid_len = MAX_SSID_LEN;
+    size_t pass_len = MAX_PASSWORD_LEN;
+    
+    err = nvs_get_str(handle, "ssid", ssid, &ssid_len);
+    if (err == ESP_OK) {
+        err = nvs_get_str(handle, "password", password, &pass_len);
+    }
+    
+    nvs_close(handle);
+    return err;
+}
+
+static esp_err_t nvs_write_wifi_config(const char *ssid, const char *password)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) return err;
+
+    err = nvs_set_str(handle, "ssid", ssid);
+    if (err == ESP_OK) {
+        err = nvs_set_str(handle, "password", password);
+        if (err == ESP_OK) {
+            err = nvs_commit(handle);
+        }
+    }
+    
+    nvs_close(handle);
+    return err;
+}
+
+static int hex_to_int(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return 0;
+}
+
+static void url_decode(char *dst, const char *src)
+{
+    char *d = dst;
+    const char *s = src;
+    
+    while (*s) {
+        if (*s == '%' && s[1] && s[2]) {
+            *d++ = (hex_to_int(s[1]) << 4) | hex_to_int(s[2]);
+            s += 3;
+        } else if (*s == '+') {
+            *d++ = ' ';
+            s++;
+        } else {
+            *d++ = *s++;
+        }
+    }
+    *d = '\0';
 }
 
 static const char index_html[] = 
@@ -94,6 +163,9 @@ static const char index_html[] =
 ".footer{text-align:center;color:#fff;margin-top:30px;opacity:0.9;font-size:0.9rem}"
 ".status{text-align:center;color:#fff;margin-top:10px;font-size:0.85rem;opacity:0.8}"
 ".error{color:#ff6b6b;background:rgba(255,255,255,0.2);padding:10px;border-radius:8px;margin-top:10px}"
+".config-link{text-align:center;margin-top:15px}"
+".config-link a{color:#fff;text-decoration:none;opacity:0.8;font-size:0.85rem;transition:opacity 0.3s}"
+".config-link a:hover{opacity:1}"
 "@media(max-width:768px){h1{font-size:1.8rem}.card-value{font-size:2rem}}"
 "</style>"
 "</head>"
@@ -128,6 +200,7 @@ static const char index_html[] =
 "</div>"
 "</div>"
 "<div class='status' id='status'>Connecting...</div>"
+"<div class='config-link'><a href='/config'>⚙️ WiFi Settings</a></div>"
 "<div class='footer'>ESP32-S3 BME680 Sensor Dashboard</div>"
 "</div>"
 "<script>"
@@ -182,6 +255,138 @@ static esp_err_t sensor_api_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+static const char config_html[] =
+"<!DOCTYPE html><html><head><meta charset='UTF-8'>"
+"<meta name='viewport' content='width=device-width,initial-scale=1'>"
+"<title>WiFi Configuration</title><style>"
+"*{margin:0;padding:0;box-sizing:border-box}"
+"body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;"
+"background:linear-gradient(135deg,#667eea 0%,#764ba2 100%);min-height:100vh;padding:20px}"
+".container{max-width:500px;margin:50px auto;background:#fff;border-radius:16px;"
+"padding:32px;box-shadow:0 10px 30px rgba(0,0,0,0.2)}"
+"h1{color:#667eea;margin-bottom:24px;text-align:center}"
+"form{display:flex;flex-direction:column;gap:16px}"
+"label{font-weight:600;color:#333;margin-bottom:4px}"
+"input{padding:12px;border:2px solid #e0e0e0;border-radius:8px;font-size:16px;"
+"transition:border 0.3s}input:focus{outline:none;border-color:#667eea}"
+"button{padding:14px;background:#667eea;color:#fff;border:none;border-radius:8px;"
+"font-size:16px;font-weight:600;cursor:pointer;transition:background 0.3s}"
+"button:hover{background:#5568d3}"
+".clear-btn{background:#ff6b6b;margin-top:8px}"
+".clear-btn:hover{background:#ff5252}"
+".info{background:#f0f0f0;padding:12px;border-radius:8px;"
+"font-size:14px;color:#666;margin-top:16px}.back{text-align:center;margin-top:16px}"
+"a{color:#667eea;text-decoration:none;font-weight:600}</style></head><body>"
+"<div class='container'><h1>WiFi Configuration</h1>"
+"<form method='POST' action='/config'><div><label>SSID:</label>"
+"<input type='text' name='ssid' maxlength='31' required></div><div>"
+"<label>Password:</label><input type='password' name='password' maxlength='63' required>"
+"</div><button type='submit'>Save & Restart</button></form>"
+"<form method='GET' action='/clear_config'><button type='submit' class='clear-btn'>Clear Saved Config</button></form>"
+"<div class='info'>Note: Device will restart after saving. Clear config to use menuconfig credentials.</div>"
+"<div class='back'><a href='/'>← Back to Dashboard</a></div></div></body></html>";
+
+static esp_err_t config_get_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html");
+    httpd_resp_send(req, config_html, HTTPD_RESP_USE_STRLEN);
+    return ESP_OK;
+}
+
+static esp_err_t clear_config_handler(httpd_req_t *req)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+        nvs_erase_all(handle);
+        nvs_commit(handle);
+        nvs_close(handle);
+        ESP_LOGI(TAG, "NVS WiFi config cleared");
+        
+        const char *resp = "<!DOCTYPE html><html><head><meta http-equiv='refresh' content='3;url=/'>"\
+                          "<style>body{font-family:sans-serif;text-align:center;padding:50px;"\
+                          "background:linear-gradient(135deg,#667eea,#764ba2);color:#fff}"\
+                          "</style></head><body><h1>Config Cleared!</h1>"\
+                          "<p>Device will restart and use menuconfig credentials...</p></body></html>";
+        httpd_resp_send(req, resp, HTTPD_RESP_USE_STRLEN);
+        
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        esp_restart();
+        return ESP_OK;
+    }
+    
+    httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to clear config");
+    return ESP_FAIL;
+}
+
+static esp_err_t config_post_handler(httpd_req_t *req)
+{
+    char buf[256];
+    int ret, remaining = req->content_len;
+
+    if (remaining >= sizeof(buf)) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Content too long");
+        return ESP_FAIL;
+    }
+
+    ret = httpd_req_recv(req, buf, MIN(remaining, sizeof(buf)));
+    if (ret <= 0) {
+        if (ret == HTTPD_SOCK_ERR_TIMEOUT) {
+            httpd_resp_send_408(req);
+        }
+        return ESP_FAIL;
+    }
+    buf[ret] = '\0';
+
+    char ssid[MAX_SSID_LEN] = {0};
+    char password[MAX_PASSWORD_LEN] = {0};
+    char temp_ssid[MAX_SSID_LEN] = {0};
+    char temp_pass[MAX_PASSWORD_LEN] = {0};
+    
+    char *ssid_start = strstr(buf, "ssid=");
+    char *pass_start = strstr(buf, "password=");
+    
+    if (ssid_start && pass_start) {
+        ssid_start += 5;
+        char *ssid_end = strchr(ssid_start, '&');
+        if (ssid_end) {
+            int ssid_len = ssid_end - ssid_start;
+            if (ssid_len < MAX_SSID_LEN) {
+                strncpy(temp_ssid, ssid_start, ssid_len);
+                url_decode(ssid, temp_ssid);
+            }
+        }
+        
+        pass_start += 9;
+        int pass_len = strlen(pass_start);
+        if (pass_len < MAX_PASSWORD_LEN) {
+            strncpy(temp_pass, pass_start, pass_len);
+            url_decode(password, temp_pass);
+        }
+    }
+
+    if (strlen(ssid) > 0) {
+        ESP_LOGI(TAG, "Saving WiFi config - SSID: %s", ssid);
+        if (nvs_write_wifi_config(ssid, password) == ESP_OK) {
+            ESP_LOGI(TAG, "WiFi config saved successfully, restarting...");
+            const char *resp = "<!DOCTYPE html><html><head><meta http-equiv='refresh' content='3;url=/'>"\
+                              "<style>body{font-family:sans-serif;text-align:center;padding:50px;"\
+                              "background:linear-gradient(135deg,#667eea,#764ba2);color:#fff}"\
+                              "</style></head><body><h1>Configuration Saved!</h1>"\
+                              "<p>Device will restart in 3 seconds...</p></body></html>";
+            httpd_resp_send(req, resp, HTTPD_RESP_USE_STRLEN);
+            
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            esp_restart();
+            return ESP_OK;
+        }
+        ESP_LOGE(TAG, "Failed to save WiFi config to NVS");
+    }
+
+    httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to save configuration");
+    return ESP_FAIL;
+}
+
 static const httpd_uri_t root_uri = {
     .uri       = "/",
     .method    = HTTP_GET,
@@ -196,6 +401,27 @@ static const httpd_uri_t sensor_api_uri = {
     .user_ctx  = NULL
 };
 
+static const httpd_uri_t config_get_uri = {
+    .uri       = "/config",
+    .method    = HTTP_GET,
+    .handler   = config_get_handler,
+    .user_ctx  = NULL
+};
+
+static const httpd_uri_t config_post_uri = {
+    .uri       = "/config",
+    .method    = HTTP_POST,
+    .handler   = config_post_handler,
+    .user_ctx  = NULL
+};
+
+static const httpd_uri_t clear_config_uri = {
+    .uri       = "/clear_config",
+    .method    = HTTP_GET,
+    .handler   = clear_config_handler,
+    .user_ctx  = NULL
+};
+
 static httpd_handle_t start_webserver(void)
 {
     httpd_handle_t server = NULL;
@@ -207,6 +433,9 @@ static httpd_handle_t start_webserver(void)
         ESP_LOGI(TAG, "Registering URI handlers");
         httpd_register_uri_handler(server, &root_uri);
         httpd_register_uri_handler(server, &sensor_api_uri);
+        httpd_register_uri_handler(server, &config_get_uri);
+        httpd_register_uri_handler(server, &config_post_uri);
+        httpd_register_uri_handler(server, &clear_config_uri);
         return server;
     }
 
@@ -260,19 +489,31 @@ void wifi_init_sta(void)
                                                         NULL,
                                                         &instance_got_ip));
 
-    wifi_config_t wifi_config = {
-        .sta = {
-            .ssid = CONFIG_EXAMPLE_WIFI_SSID,
-            .password = CONFIG_EXAMPLE_WIFI_PASSWORD,
-            .threshold.authmode = WIFI_AUTH_WPA2_PSK,
-        },
-    };
+    wifi_config_t wifi_config = {0};
+    char nvs_ssid[MAX_SSID_LEN] = {0};
+    char nvs_password[MAX_PASSWORD_LEN] = {0};
+    
+    if (nvs_read_wifi_config(nvs_ssid, nvs_password) == ESP_OK && strlen(nvs_ssid) > 0) {
+        ESP_LOGI(TAG, "Using WiFi credentials from NVS");
+        ESP_LOGI(TAG, "NVS SSID: %s (len=%d)", nvs_ssid, strlen(nvs_ssid));
+        ESP_LOGI(TAG, "NVS Password length: %d", strlen(nvs_password));
+        strcpy((char*)wifi_config.sta.ssid, nvs_ssid);
+        strcpy((char*)wifi_config.sta.password, nvs_password);
+        using_nvs_creds = true;
+    } else {
+        ESP_LOGI(TAG, "Using WiFi credentials from menuconfig");
+        ESP_LOGI(TAG, "Config SSID: %s", CONFIG_EXAMPLE_WIFI_SSID);
+        strcpy((char*)wifi_config.sta.ssid, CONFIG_EXAMPLE_WIFI_SSID);
+        strcpy((char*)wifi_config.sta.password, CONFIG_EXAMPLE_WIFI_PASSWORD);
+        using_nvs_creds = false;
+    }
+    wifi_config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
     ESP_ERROR_CHECK(esp_wifi_start());
 
-    ESP_LOGI(TAG, "WiFi init complete. Connecting to %s...", CONFIG_EXAMPLE_WIFI_SSID);
+    ESP_LOGI(TAG, "WiFi init complete. Connecting to %s...", wifi_config.sta.ssid);
 
     EventBits_t bits = xEventGroupWaitBits(wifi_event_group,
             WIFI_CONNECTED_BIT | WIFI_FAIL_BIT,
@@ -281,9 +522,21 @@ void wifi_init_sta(void)
             portMAX_DELAY);
 
     if (bits & WIFI_CONNECTED_BIT) {
-        ESP_LOGI(TAG, "Connected to WiFi SSID: %s", CONFIG_EXAMPLE_WIFI_SSID);
+        ESP_LOGI(TAG, "Connected to WiFi SSID: %s", wifi_config.sta.ssid);
     } else if (bits & WIFI_FAIL_BIT) {
-        ESP_LOGI(TAG, "Failed to connect to SSID: %s", CONFIG_EXAMPLE_WIFI_SSID);
+        ESP_LOGI(TAG, "Failed to connect to SSID: %s", wifi_config.sta.ssid);
+        
+        if (using_nvs_creds) {
+            ESP_LOGW(TAG, "NVS credentials failed, clearing and restarting with menuconfig credentials...");
+            nvs_handle_t handle;
+            if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) == ESP_OK) {
+                nvs_erase_all(handle);
+                nvs_commit(handle);
+                nvs_close(handle);
+            }
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            esp_restart();
+        }
     } else {
         ESP_LOGE(TAG, "Unexpected WiFi event");
     }
