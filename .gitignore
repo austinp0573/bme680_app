@@ -1,0 +1,5 @@
+build/
+sdkconfig.old
+.vscode/
+Makefile
+/managed_components/
